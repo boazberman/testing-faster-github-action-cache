@@ -1,0 +1,176 @@
+name: Benchmark tauri-apps/tauri (Linux x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "Benchmark phase"
+        required: true
+        type: choice
+        options:
+          - cold
+          - warm-clean
+          - warm-incremental
+      cache_key:
+        description: "Strata primary cache key"
+        required: true
+        type: string
+        default: "bench-tauri-v1-seed"
+      restore_prefix:
+        description: "Strata restore prefix"
+        required: true
+        type: string
+        default: "bench-tauri-v1-"
+      server_url:
+        description: "Strata server HTTPS URL"
+        required: true
+        type: string
+      tauri_sha:
+        description: "Pinned tauri-apps/tauri commit SHA"
+        required: false
+        type: string
+        default: "9379ff12ec0d87b969bb3e845acc5e34f19f5b31"
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  RUST_BACKTRACE: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 1
+
+jobs:
+  baseline:
+    name: Baseline (Swatinem/rust-cache)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout tauri-apps/tauri
+        uses: actions/checkout@v4
+        with:
+          repository: tauri-apps/tauri
+          ref: ${{ inputs.tauri_sha }}
+          path: tauri
+          fetch-depth: 1
+
+      - name: Apply incremental edit
+        if: inputs.phase == 'warm-incremental'
+        run: |
+          printf '\n#[doc(hidden)]\npub const _STRATA_BENCH_TOUCH: &str = "%s";\n' "${{ inputs.cache_key }}" >> tauri/crates/tauri/src/lib.rs
+          mkdir -p tauri/.cargo
+          printf '\n# strata-bench-touch-%s\n' "${{ inputs.cache_key }}" >> tauri/.cargo/config.toml
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.92'
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y webkit2gtk-4.1 libayatana-appindicator3-dev
+
+      - name: Rust Cache (Swatinem)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "tauri -> target"
+          shared-key: bench-tauri-v1
+          save-if: true
+
+      - name: test tauri-utils
+        working-directory: tauri
+        run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tauri-utils/Cargo.toml
+
+      - name: run acl-tests
+        working-directory: tauri
+        run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tests/acl/Cargo.toml
+
+      - name: test tauri
+        working-directory: tauri
+        run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tauri/Cargo.toml
+
+      - name: test tauri-runtime-wry
+        working-directory: tauri
+        run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tauri-runtime-wry/Cargo.toml
+
+      - name: test tauri examples
+        working-directory: tauri
+        run: |
+          cargo test --target x86_64-unknown-linux-gnu --all-features --examples --manifest-path crates/tauri/Cargo.toml
+          cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path examples/api/src-tauri/Cargo.toml
+
+  strata:
+    name: Strata (composefs + R2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      STRATA_GITHUB_RELEASES_URL: https://github.com/boazberman/testing-faster-github-action-cache/releases
+      RUST_LOG: strata_daemon=info,strata_composefs=info
+    steps:
+      - name: Checkout tauri-apps/tauri
+        uses: actions/checkout@v4
+        with:
+          repository: tauri-apps/tauri
+          ref: ${{ inputs.tauri_sha }}
+          path: tauri
+          fetch-depth: 1
+
+      - name: Apply incremental edit
+        if: inputs.phase == 'warm-incremental'
+        run: |
+          printf '\n#[doc(hidden)]\npub const _STRATA_BENCH_TOUCH: &str = "%s";\n' "${{ inputs.cache_key }}" >> tauri/crates/tauri/src/lib.rs
+          mkdir -p tauri/.cargo
+          printf '\n# strata-bench-touch-%s\n' "${{ inputs.cache_key }}" >> tauri/.cargo/config.toml
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.92'
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y webkit2gtk-4.1 libayatana-appindicator3-dev
+
+      - name: Strata Cache
+        uses: boazberman/testing-faster-github-action-cache/.github/actions/strata@main
+        with:
+          server-url: ${{ inputs.server_url }}
+          key: ${{ inputs.cache_key }}
+          restore-keys: ${{ inputs.restore_prefix }}
+          backend-mode: composefs
+          path: |
+            /home/runner/.cargo/registry/cache
+            /home/runner/.cargo/registry/index
+            /home/runner/.cargo/git/db
+            ${{ github.workspace }}/tauri/target
+
+      - name: Verify Strata mount
+        run: |
+          mount | grep -E 'overlay|erofs|fuse' || true
+          ls -ld /home/runner/.cargo/registry /home/runner/.cargo/registry/cache tauri/target || true
+
+      - name: test tauri-utils
+        working-directory: tauri
+        run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tauri-utils/Cargo.toml
+
+      - name: run acl-tests
+        working-directory: tauri
+        run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tests/acl/Cargo.toml
+
+      - name: test tauri
+        working-directory: tauri
+        run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tauri/Cargo.toml
+
+      - name: test tauri-runtime-wry
+        working-directory: tauri
+        run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tauri-runtime-wry/Cargo.toml
+
+      - name: test tauri examples
+        working-directory: tauri
+        run: |
+          cargo test --target x86_64-unknown-linux-gnu --all-features --examples --manifest-path crates/tauri/Cargo.toml
+          cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path examples/api/src-tauri/Cargo.toml
