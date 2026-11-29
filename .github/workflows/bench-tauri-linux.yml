@@ -174,3 +174,7 @@ jobs:
         run: |
           cargo test --target x86_64-unknown-linux-gnu --all-features --examples --manifest-path crates/tauri/Cargo.toml
           cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path examples/api/src-tauri/Cargo.toml
+
+      - name: Mark job status on failure
+        if: failure()
+        run: echo "RUNNER_JOB_STATUS=failure" >> "$GITHUB_ENV"
