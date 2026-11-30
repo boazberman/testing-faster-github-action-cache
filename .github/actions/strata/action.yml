@@ -48,6 +48,10 @@ inputs:
     description: 'Restore/mount only, disable delta commit on workflow step completion'
     required: false
     default: 'false'
+  save-on-exact-hit:
+    description: 'Force committing upperdir deltas even on an exact key hit without a rolling slot'
+    required: false
+    default: 'false'
   stratad-path:
     description: 'Path to pre-installed stratad binary if not in standard locations'
     required: false
