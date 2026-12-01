@@ -145,6 +145,7 @@ jobs:
           path: |
             /home/runner/.cargo/registry/cache
             /home/runner/.cargo/registry/index
+            /home/runner/.cargo/registry/src
             /home/runner/.cargo/git/db
             ${{ github.workspace }}/tauri/target
 
