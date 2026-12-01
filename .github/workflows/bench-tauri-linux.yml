@@ -108,6 +108,7 @@ jobs:
     env:
       STRATA_GITHUB_RELEASES_URL: https://github.com/boazberman/testing-faster-github-action-cache/releases
       RUST_LOG: strata_daemon=info,strata_composefs=info
+      CARGO_LOG: cargo::core::compiler::fingerprint=info
     steps:
       - name: Checkout tauri-apps/tauri
         uses: actions/checkout@v4
@@ -153,6 +154,7 @@ jobs:
         run: |
           mount | grep -E 'overlay|erofs|fuse' || true
           ls -ld /home/runner/.cargo/registry /home/runner/.cargo/registry/cache tauri/target || true
+          uname -a; stat -c '%Y %n' tauri/crates/tauri-utils/src/lib.rs tauri/crates/tauri-utils/Cargo.toml 2>/dev/null || true
 
       - name: test tauri-utils
         working-directory: tauri
