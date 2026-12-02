@@ -52,6 +52,10 @@ inputs:
     description: 'Force committing upperdir deltas even on an exact key hit without a rolling slot'
     required: false
     default: 'false'
+  normalize-git-mtimes:
+    description: 'Normalize Git source timestamps to prevent spurious CI rebuilds (files, clean-dirs, off)'
+    required: false
+    default: 'files'
   shared-daemon:
     description: 'Reuse a single background stratad daemon and warm CAS cache across steps in the same job'
     required: false
