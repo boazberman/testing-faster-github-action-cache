@@ -162,6 +162,10 @@ jobs:
           d = [parse_disk(f'/tmp/bench_snap_{i}.disk') for i in range(3)]
           m = [parse_mem(f'/tmp/bench_snap_{i}.mem') for i in range(3)]
           for label, a, b in [('0->1 Setup+CacheRestore', 0, 1), ('1->2 Cargo', 1, 2)]:
+              for k in sorted(n[b]):
+                  irx = max(0, n[b][k][0] - n[a].get(k, (0,0))[0]) / 1048576.0
+                  itx = max(0, n[b][k][1] - n[a].get(k, (0,0))[1]) / 1048576.0
+                  print(f'NET_IFACE {label} [{k}]: rx={irx:.2f} MiB, tx={itx:.2f} MiB')
               rx = sum(max(0, n[b][k][0] - n[a].get(k, (0,0))[0]) for k in n[b]) / 1048576.0
               tx = sum(max(0, n[b][k][1] - n[a].get(k, (0,0))[1]) for k in n[b]) / 1048576.0
               print(f'NET {label}: rx={rx:.2f} MiB, tx={tx:.2f} MiB')
@@ -307,6 +311,10 @@ jobs:
           d = [parse_disk(f'/tmp/bench_snap_{i}.disk') for i in range(3)]
           m = [parse_mem(f'/tmp/bench_snap_{i}.mem') for i in range(3)]
           for label, a, b in [('0->1 Setup+StrataPreMain', 0, 1), ('1->2 Cargo', 1, 2)]:
+              for k in sorted(n[b]):
+                  irx = max(0, n[b][k][0] - n[a].get(k, (0,0))[0]) / 1048576.0
+                  itx = max(0, n[b][k][1] - n[a].get(k, (0,0))[1]) / 1048576.0
+                  print(f'NET_IFACE {label} [{k}]: rx={irx:.2f} MiB, tx={itx:.2f} MiB')
               rx = sum(max(0, n[b][k][0] - n[a].get(k, (0,0))[0]) for k in n[b]) / 1048576.0
               tx = sum(max(0, n[b][k][1] - n[a].get(k, (0,0))[1]) for k in n[b]) / 1048576.0
               print(f'NET {label}: rx={rx:.2f} MiB, tx={tx:.2f} MiB')
@@ -321,9 +329,9 @@ jobs:
               print(f'MEM snap={i}: Avail={mi.get("MemAvailable",0):.0f} MiB, Cached={mi.get("Cached",0):.0f} MiB, Dirty={mi.get("Dirty",0):.1f} MiB, Shmem={mi.get("Shmem",0):.0f} MiB, SwapUsed={mi.get("SwapTotal",0)-mi.get("SwapFree",0):.0f} MiB')
           PYEOF
           echo "=== Strata cache_dir usage ==="
-          sudo du -sh /tmp/strata_cas_*/* 2>/dev/null || true
+          sudo bash -c 'shopt -s nullglob; du -sh /tmp/strata_cas_*/ram /tmp/strata_cas_*/disk /tmp/strata_cas_*/upper_* /tmp/strata_cas_*/work_* /tmp/strata_cas_*/*.erofs 2>/dev/null || true'
           sudo find /tmp/strata_cas_* -maxdepth 2 -type d -name 'upper_*' -exec sh -c 'echo "upperdir $1 files=$(find "$1" -type f | wc -l) bytes=$(du -sb "$1" | cut -f1)"' _ {} \; 2>/dev/null || true
-          STRATAD_BIN=$(find /opt/hostedtoolcache /home/runner/work/_temp /tmp -name stratad -type f -executable 2>/dev/null | head -n 1 || true)
+          STRATAD_BIN=$(find /opt/hostedtoolcache/stratad /home/runner/work/_temp /tmp -maxdepth 4 -name stratad -type f -executable 2>/dev/null | head -n 1 || true)
           SOCK_PATH=$(ls /tmp/s_*.sock 2>/dev/null | head -n 1 || true)
           if [ -n "$STRATAD_BIN" ] && [ -n "$SOCK_PATH" ]; then
             sudo "$STRATAD_BIN" --json --socket "$SOCK_PATH" status || true
