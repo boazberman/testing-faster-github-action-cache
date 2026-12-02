@@ -52,6 +52,13 @@ inputs:
     description: 'Force committing upperdir deltas even on an exact key hit without a rolling slot'
     required: false
     default: 'false'
+  shared-daemon:
+    description: 'Reuse a single background stratad daemon and warm CAS cache across steps in the same job'
+    required: false
+    default: 'true'
+  layers:
+    description: 'Optional JSON array of independent cache layer configurations ({ name?, key?, restoreKeys?, paths?, cache?, detect?, readonly?, slot?, saveOnExactHit?, failOnCacheMiss?, exportEnvs? }) mounted concurrently via one shared daemon'
+    required: false
   stratad-path:
     description: 'Path to pre-installed stratad binary if not in standard locations'
     required: false
@@ -71,6 +78,8 @@ outputs:
     description: 'The primary cache key passed as input'
   detected-modes:
     description: 'Comma-separated list of active framework cache modes (from cache and detect)'
+  layers-result:
+    description: 'JSON array describing per-layer hit/mount outcomes when layers input is used'
 
 runs:
   using: 'node20'

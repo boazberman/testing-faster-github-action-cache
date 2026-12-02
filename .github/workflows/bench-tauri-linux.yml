@@ -30,6 +30,11 @@ on:
         required: false
         type: string
         default: "9379ff12ec0d87b969bb3e845acc5e34f19f5b31"
+      run_disk_probe:
+        description: "Run parallel fio /tmp vs /mnt vs /dev/shm disk probe job"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,6 +58,20 @@ jobs:
           ref: ${{ inputs.tauri_sha }}
           path: tauri
           fetch-depth: 1
+
+      - name: Fleet & storage snapshot
+        run: |
+          uname -a
+          cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name /sys/class/dmi/id/bios_version 2>/dev/null | tr '\n' ' '; echo
+          lscpu | grep -E 'Architecture|Model name|Vendor ID|CPU\(s\)|Thread|Core|Hypervisor|L[123] cache' || true
+          free -h
+          df -hT / /tmp /mnt /dev/shm "$GITHUB_WORKSPACE" 2>/dev/null || true
+          stat -c '%d %n' / /tmp /mnt /dev/shm "$GITHUB_WORKSPACE" 2>/dev/null || true
+          ls -ld /mnt 2>/dev/null || true
+          lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,TRAN,ROTA,SCHED 2>/dev/null || lsblk -a
+          cp /proc/net/dev /tmp/bench_snap_0.net
+          cp /proc/diskstats /tmp/bench_snap_0.disk
+          cp /proc/meminfo /tmp/bench_snap_0.mem
 
       - name: Apply incremental edit
         if: inputs.phase == 'warm-incremental'
@@ -79,6 +98,12 @@ jobs:
           shared-key: bench-tauri-v1
           save-if: true
 
+      - name: Pre-Cargo snapshot
+        run: |
+          cp /proc/net/dev /tmp/bench_snap_1.net
+          cp /proc/diskstats /tmp/bench_snap_1.disk
+          cp /proc/meminfo /tmp/bench_snap_1.mem
+
       - name: test tauri-utils
         working-directory: tauri
         run: cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path crates/tauri-utils/Cargo.toml
@@ -101,14 +126,64 @@ jobs:
           cargo test --target x86_64-unknown-linux-gnu --all-features --examples --manifest-path crates/tauri/Cargo.toml
           cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path examples/api/src-tauri/Cargo.toml
 
+      - name: Post-Cargo telemetry
+        run: |
+          cp /proc/net/dev /tmp/bench_snap_2.net
+          cp /proc/diskstats /tmp/bench_snap_2.disk
+          cp /proc/meminfo /tmp/bench_snap_2.mem
+          python3 - << 'PYEOF'
+          def parse_net(p):
+              out = {}
+              for line in open(p):
+                  if ':' not in line: continue
+                  iface, rest = line.split(':', 1)
+                  iface = iface.strip()
+                  if iface == 'lo': continue
+                  cols = rest.split()
+                  out[iface] = (int(cols[0]), int(cols[8]))
+              return out
+          def parse_disk(p):
+              out = {}
+              for line in open(p):
+                  c = line.split()
+                  if len(c) < 13: continue
+                  dev = c[2]
+                  if dev.startswith(('loop', 'ram')): continue
+                  out[dev] = (int(c[3]), int(c[5]), int(c[7]), int(c[9]), int(c[12]))
+              return out
+          def parse_mem(p):
+              out = {}
+              for line in open(p):
+                  k, v = line.split(':', 1)
+                  if k in ('MemTotal', 'MemFree', 'MemAvailable', 'Buffers', 'Cached', 'Dirty', 'Writeback', 'Shmem', 'SwapTotal', 'SwapFree'):
+                      out[k] = int(v.strip().split()[0]) / 1024.0
+              return out
+          n = [parse_net(f'/tmp/bench_snap_{i}.net') for i in range(3)]
+          d = [parse_disk(f'/tmp/bench_snap_{i}.disk') for i in range(3)]
+          m = [parse_mem(f'/tmp/bench_snap_{i}.mem') for i in range(3)]
+          for label, a, b in [('0->1 Setup+CacheRestore', 0, 1), ('1->2 Cargo', 1, 2)]:
+              rx = sum(max(0, n[b][k][0] - n[a].get(k, (0,0))[0]) for k in n[b]) / 1048576.0
+              tx = sum(max(0, n[b][k][1] - n[a].get(k, (0,0))[1]) for k in n[b]) / 1048576.0
+              print(f'NET {label}: rx={rx:.2f} MiB, tx={tx:.2f} MiB')
+              for dev in d[b]:
+                  x0 = d[a].get(dev, (0,0,0,0,0))
+                  x1 = d[b][dev]
+                  r_op, r_mib, w_op, w_mib, io_ms = (x1[0]-x0[0], (x1[1]-x0[1])*512/1048576.0, x1[2]-x0[2], (x1[3]-x0[3])*512/1048576.0, x1[4]-x0[4])
+                  if r_mib > 0.1 or w_mib > 0.1 or io_ms > 5:
+                      print(f'DISK {label} [{dev}]: read={r_mib:.2f} MiB ({r_op} ops), write={w_mib:.2f} MiB ({w_op} ops), io_ms={io_ms}')
+          for i in range(3):
+              mi = m[i]
+              print(f'MEM snap={i}: Avail={mi.get("MemAvailable",0):.0f} MiB, Cached={mi.get("Cached",0):.0f} MiB, Dirty={mi.get("Dirty",0):.1f} MiB, Shmem={mi.get("Shmem",0):.0f} MiB, SwapUsed={mi.get("SwapTotal",0)-mi.get("SwapFree",0):.0f} MiB')
+          PYEOF
+
   strata:
     name: Strata (composefs + R2)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       STRATA_GITHUB_RELEASES_URL: https://github.com/boazberman/testing-faster-github-action-cache/releases
-      RUST_LOG: strata_daemon=info,strata_composefs=info
-      CARGO_LOG: cargo::core::compiler::fingerprint=info
+      RUST_LOG: strata_daemon=info,strata_composefs=info,strata_fuse=info
+      STRATA_DAEMON_LOG_FILE: /tmp/stratad-bench.log
     steps:
       - name: Checkout tauri-apps/tauri
         uses: actions/checkout@v4
@@ -117,6 +192,20 @@ jobs:
           ref: ${{ inputs.tauri_sha }}
           path: tauri
           fetch-depth: 1
+
+      - name: Fleet & storage snapshot
+        run: |
+          uname -a
+          cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name /sys/class/dmi/id/bios_version 2>/dev/null | tr '\n' ' '; echo
+          lscpu | grep -E 'Architecture|Model name|Vendor ID|CPU\(s\)|Thread|Core|Hypervisor|L[123] cache' || true
+          free -h
+          df -hT / /tmp /mnt /dev/shm "$GITHUB_WORKSPACE" 2>/dev/null || true
+          stat -c '%d %n' / /tmp /mnt /dev/shm "$GITHUB_WORKSPACE" 2>/dev/null || true
+          ls -ld /mnt 2>/dev/null || true
+          lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,TRAN,ROTA,SCHED 2>/dev/null || lsblk -a
+          cp /proc/net/dev /tmp/bench_snap_0.net
+          cp /proc/diskstats /tmp/bench_snap_0.disk
+          cp /proc/meminfo /tmp/bench_snap_0.mem
 
       - name: Apply incremental edit
         if: inputs.phase == 'warm-incremental'
@@ -152,8 +241,12 @@ jobs:
 
       - name: Verify Strata mount
         run: |
+          cp /proc/net/dev /tmp/bench_snap_1.net
+          cp /proc/diskstats /tmp/bench_snap_1.disk
+          cp /proc/meminfo /tmp/bench_snap_1.mem
           mount | grep -E 'overlay|erofs|fuse' || true
           ls -ld /home/runner/.cargo/registry /home/runner/.cargo/registry/cache tauri/target || true
+          sudo du -sh /tmp/strata_cas_*/* 2>/dev/null || true
           uname -a; stat -c '%Y %n' tauri/crates/tauri-utils/src/lib.rs tauri/crates/tauri-utils/Cargo.toml 2>/dev/null || true
 
       - name: test tauri-utils
@@ -178,6 +271,143 @@ jobs:
           cargo test --target x86_64-unknown-linux-gnu --all-features --examples --manifest-path crates/tauri/Cargo.toml
           cargo test --target x86_64-unknown-linux-gnu --all-features --manifest-path examples/api/src-tauri/Cargo.toml
 
+      - name: Post-Cargo telemetry
+        run: |
+          cp /proc/net/dev /tmp/bench_snap_2.net
+          cp /proc/diskstats /tmp/bench_snap_2.disk
+          cp /proc/meminfo /tmp/bench_snap_2.mem
+          python3 - << 'PYEOF'
+          def parse_net(p):
+              out = {}
+              for line in open(p):
+                  if ':' not in line: continue
+                  iface, rest = line.split(':', 1)
+                  iface = iface.strip()
+                  if iface == 'lo': continue
+                  cols = rest.split()
+                  out[iface] = (int(cols[0]), int(cols[8]))
+              return out
+          def parse_disk(p):
+              out = {}
+              for line in open(p):
+                  c = line.split()
+                  if len(c) < 13: continue
+                  dev = c[2]
+                  if dev.startswith(('loop', 'ram')): continue
+                  out[dev] = (int(c[3]), int(c[5]), int(c[7]), int(c[9]), int(c[12]))
+              return out
+          def parse_mem(p):
+              out = {}
+              for line in open(p):
+                  k, v = line.split(':', 1)
+                  if k in ('MemTotal', 'MemFree', 'MemAvailable', 'Buffers', 'Cached', 'Dirty', 'Writeback', 'Shmem', 'SwapTotal', 'SwapFree'):
+                      out[k] = int(v.strip().split()[0]) / 1024.0
+              return out
+          n = [parse_net(f'/tmp/bench_snap_{i}.net') for i in range(3)]
+          d = [parse_disk(f'/tmp/bench_snap_{i}.disk') for i in range(3)]
+          m = [parse_mem(f'/tmp/bench_snap_{i}.mem') for i in range(3)]
+          for label, a, b in [('0->1 Setup+StrataPreMain', 0, 1), ('1->2 Cargo', 1, 2)]:
+              rx = sum(max(0, n[b][k][0] - n[a].get(k, (0,0))[0]) for k in n[b]) / 1048576.0
+              tx = sum(max(0, n[b][k][1] - n[a].get(k, (0,0))[1]) for k in n[b]) / 1048576.0
+              print(f'NET {label}: rx={rx:.2f} MiB, tx={tx:.2f} MiB')
+              for dev in d[b]:
+                  x0 = d[a].get(dev, (0,0,0,0,0))
+                  x1 = d[b][dev]
+                  r_op, r_mib, w_op, w_mib, io_ms = (x1[0]-x0[0], (x1[1]-x0[1])*512/1048576.0, x1[2]-x0[2], (x1[3]-x0[3])*512/1048576.0, x1[4]-x0[4])
+                  if r_mib > 0.1 or w_mib > 0.1 or io_ms > 5:
+                      print(f'DISK {label} [{dev}]: read={r_mib:.2f} MiB ({r_op} ops), write={w_mib:.2f} MiB ({w_op} ops), io_ms={io_ms}')
+          for i in range(3):
+              mi = m[i]
+              print(f'MEM snap={i}: Avail={mi.get("MemAvailable",0):.0f} MiB, Cached={mi.get("Cached",0):.0f} MiB, Dirty={mi.get("Dirty",0):.1f} MiB, Shmem={mi.get("Shmem",0):.0f} MiB, SwapUsed={mi.get("SwapTotal",0)-mi.get("SwapFree",0):.0f} MiB')
+          PYEOF
+          echo "=== Strata cache_dir usage ==="
+          sudo du -sh /tmp/strata_cas_*/* 2>/dev/null || true
+          sudo find /tmp/strata_cas_* -maxdepth 2 -type d -name 'upper_*' -exec sh -c 'echo "upperdir $1 files=$(find "$1" -type f | wc -l) bytes=$(du -sb "$1" | cut -f1)"' _ {} \; 2>/dev/null || true
+          STRATAD_BIN=$(find /opt/hostedtoolcache /home/runner/work/_temp /tmp -name stratad -type f -executable 2>/dev/null | head -n 1 || true)
+          SOCK_PATH=$(ls /tmp/s_*.sock 2>/dev/null | head -n 1 || true)
+          if [ -n "$STRATAD_BIN" ] && [ -n "$SOCK_PATH" ]; then
+            sudo "$STRATAD_BIN" --json --socket "$SOCK_PATH" status || true
+          fi
+          echo "=== stratad-bench.log (last 120 lines) ==="
+          sudo tail -n 120 /tmp/stratad-bench.log 2>/dev/null || true
+
       - name: Mark job status on failure
         if: failure()
         run: echo "RUNNER_JOB_STATUS=failure" >> "$GITHUB_ENV"
+
+  fleet-disk-probe:
+    name: Fleet & Disk Probe (fio /tmp vs /mnt vs /dev/shm)
+    if: ${{ inputs.run_disk_probe }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect fleet, CPU, memory & block layout
+        run: |
+          uname -a
+          cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name /sys/class/dmi/id/bios_version 2>/dev/null | tr '\n' ' '; echo
+          lscpu | grep -E 'Architecture|Model name|Vendor ID|CPU\(s\)|Thread|Core|Hypervisor|L[123] cache' || true
+          free -h
+          df -hT / /tmp /mnt /dev/shm "$GITHUB_WORKSPACE" 2>/dev/null || true
+          stat -c '%d %n' / /tmp /mnt /dev/shm "$GITHUB_WORKSPACE" 2>/dev/null || true
+          ls -ld /mnt 2>/dev/null || true
+          lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,TRAN,ROTA,SCHED 2>/dev/null || lsblk -a
+
+      - name: Install fio
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y fio
+
+      - name: Benchmark /tmp, /mnt, and /dev/shm
+        run: |
+          DEV_ROOT=$(stat -c '%d' /)
+          DEV_TMP=$(stat -c '%d' /tmp)
+          DEV_MNT=$(stat -c '%d' /mnt 2>/dev/null || echo "missing")
+          echo "dev_ids: /=$DEV_ROOT /tmp=$DEV_TMP /mnt=$DEV_MNT"
+
+          run_fio_suite() {
+            local label="$1"
+            local dir="$2"
+            local direct_flag="$3"
+            echo "=== FIO SUITE: $label ($dir, direct=$direct_flag) ==="
+            fio --name=seq-write --ioengine=libaio --direct="$direct_flag" --bs=1m --size=512M --numjobs=1 --rw=write --directory="$dir" --group_reporting | grep -E 'WRITE:|bw='
+            fio --name=seq-read  --ioengine=libaio --direct="$direct_flag" --bs=1m --size=512M --numjobs=1 --rw=read  --directory="$dir" --group_reporting | grep -E 'READ:|bw='
+            fio --name=randwrite-4k --ioengine=libaio --direct="$direct_flag" --bs=4k --size=256M --iodepth=32 --numjobs=2 --time_based --runtime=8 --rw=randwrite --directory="$dir" --group_reporting | grep -E 'WRITE:|iops='
+            fio --name=randread-4k  --ioengine=libaio --direct="$direct_flag" --bs=4k --size=256M --iodepth=32 --numjobs=2 --time_based --runtime=8 --rw=randread  --directory="$dir" --group_reporting | grep -E 'READ:|iops='
+          }
+
+          TMP_AVAIL=$(df -BM --output=avail /tmp | tail -n1 | tr -dc '0-9')
+          if [ "${TMP_AVAIL:-0}" -ge 1024 ]; then
+            mkdir -p /tmp/fio-probe
+            run_fio_suite "/tmp" "/tmp/fio-probe" 1
+            rm -rf /tmp/fio-probe
+          else
+            echo "Skipping /tmp fio (avail=${TMP_AVAIL}M < 1024M)"
+          fi
+
+          if [ -d /mnt ]; then
+            MNT_AVAIL=$(df -BM --output=avail /mnt | tail -n1 | tr -dc '0-9')
+            if [ "${MNT_AVAIL:-0}" -ge 1024 ]; then
+              sudo mkdir -p /mnt/fio-probe
+              sudo chmod 777 /mnt/fio-probe
+              run_fio_suite "/mnt" "/mnt/fio-probe" 1
+              sudo rm -rf /mnt/fio-probe
+            else
+              echo "Skipping /mnt fio (avail=${MNT_AVAIL}M < 1024M)"
+            fi
+          fi
+
+          SHM_AVAIL=$(df -BM --output=avail /dev/shm | tail -n1 | tr -dc '0-9')
+          if [ "${SHM_AVAIL:-0}" -ge 1024 ]; then
+            mkdir -p /dev/shm/fio-probe
+            fio --name=shm-seq-write --ioengine=psync --direct=0 --bs=1m --size=256M --numjobs=1 --rw=write --directory=/dev/shm/fio-probe --group_reporting | grep -E 'WRITE:|bw='
+            fio --name=shm-seq-read  --ioengine=psync --direct=0 --bs=1m --size=256M --numjobs=1 --rw=read  --directory=/dev/shm/fio-probe --group_reporting | grep -E 'READ:|bw='
+            rm -rf /dev/shm/fio-probe
+          else
+            echo "Skipping /dev/shm fio (avail=${SHM_AVAIL}M < 1024M)"
+          fi
+
+      - name: Cleanup fio probes
+        if: always()
+        run: |
+          rm -rf /tmp/fio-probe /dev/shm/fio-probe
+          sudo rm -rf /mnt/fio-probe
