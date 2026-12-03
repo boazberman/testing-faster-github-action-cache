@@ -56,6 +56,9 @@ inputs:
     description: 'Automatically split immutable dependency caches (e.g. node_modules, .pnpm-store) into a read-only dependency layer separate from mutable build outputs'
     required: false
     default: 'false'
+  deps-key:
+    description: 'Optional explicit cache key for the immutable dependencies layer when split-readonly-deps is enabled'
+    required: false
   normalize-git-mtimes:
     description: 'Normalize Git source timestamps to prevent spurious CI rebuilds (clean-dirs, files, off)'
     required: false
