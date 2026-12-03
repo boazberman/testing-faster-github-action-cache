@@ -56,6 +56,13 @@ inputs:
     description: 'Normalize Git source timestamps to prevent spurious CI rebuilds (files, clean-dirs, off)'
     required: false
     default: 'files'
+  ram-cache-ratio:
+    description: 'Fraction of total system RAM allocated to Strata RAM caches (Tier-0 + frame LRU, default 0.0625 = 1/16, e.g. 1 GiB on 16 GiB)'
+    required: false
+    default: '0.0625'
+  ram-cache-max-mb:
+    description: 'Optional hard cap in MiB for combined Strata RAM caches (overrides ram-cache-ratio when set)'
+    required: false
   shared-daemon:
     description: 'Reuse a single background stratad daemon and warm CAS cache across steps in the same job'
     required: false
