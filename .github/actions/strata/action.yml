@@ -53,9 +53,9 @@ inputs:
     required: false
     default: 'false'
   normalize-git-mtimes:
-    description: 'Normalize Git source timestamps to prevent spurious CI rebuilds (files, clean-dirs, off)'
+    description: 'Normalize Git source timestamps to prevent spurious CI rebuilds (clean-dirs, files, off)'
     required: false
-    default: 'files'
+    default: 'clean-dirs'
   ram-cache-ratio:
     description: 'Fraction of total system RAM allocated to Strata RAM caches (Tier-0 + frame LRU, default 0.0625 = 1/16, e.g. 1 GiB on 16 GiB)'
     required: false

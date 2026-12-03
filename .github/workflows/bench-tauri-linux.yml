@@ -15,12 +15,12 @@ on:
         description: "Strata primary cache key"
         required: true
         type: string
-        default: "bench-tauri-v10-seed"
+        default: "bench-tauri-v11-seed"
       restore_prefix:
         description: "Strata restore prefix"
         required: true
         type: string
-        default: "bench-tauri-v10-"
+        default: "bench-tauri-v11-"
       server_url:
         description: "Strata server HTTPS URL"
         required: true
@@ -34,7 +34,7 @@ on:
         description: "Strata Git-OID mtime normalization mode"
         required: false
         type: choice
-        default: "files"
+        default: "clean-dirs"
         options:
           - files
           - clean-dirs
@@ -119,7 +119,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "tauri -> target"
-          shared-key: bench-tauri-v10
+          shared-key: bench-tauri-v11
           add-rust-environment-hash-key: false
           save-if: true
 
@@ -297,7 +297,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "tauri -> target"
-          shared-key: bench-tauri-v10-mtime
+          shared-key: bench-tauri-v11-mtime
           add-rust-environment-hash-key: false
           save-if: true
 
@@ -546,8 +546,8 @@ jobs:
           if [ -n "$STRATAD_BIN" ] && [ -n "$SOCK_PATH" ]; then
             sudo "$STRATAD_BIN" --json --socket "$SOCK_PATH" status || true
           fi
-          echo "=== stratad-bench.log (v10 key events) ==="
-          sudo grep -E 'TwoTierCache initialized|PSI|Restored Git-OID|Captured Git-OID|prewarm|lease|spill|Demand-triggered|RAM cache budget|total_ram_budget|volatile|tier0_events|tier1_events|error|WARN' /tmp/stratad-bench.log 2>/dev/null | tail -n 80 || true
+          echo "=== stratad-bench.log (v11 key events) ==="
+          sudo grep -E 'TwoTierCache initialized|PSI|Restored Git-OID|Captured Git-OID|prewarm|lease|spill|Demand-triggered|RAM cache budget|total_ram_budget|volatile|tier0_events|tier1_events|Pre-warmer schedule|two_stage|Stage-2|delta_bytes|error|WARN' /tmp/stratad-bench.log 2>/dev/null | tail -n 80 || true
           echo "=== stratad-bench.log (last 120 lines) ==="
           sudo tail -n 120 /tmp/stratad-bench.log 2>/dev/null || true
 
